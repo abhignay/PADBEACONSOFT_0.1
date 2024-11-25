@@ -3,6 +3,10 @@
 #include <RH_RF69.h>
 #include <SPI.h>
 
+
+/*                                                               DEFINES AND VARIABLES
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
 #define CLK 0
 #define DIO 1
 
@@ -12,11 +16,8 @@ int py2LED = 7;
 // display init
 TM1637Display display(CLK, DIO);
 
-int rst = 9;
-int fire = 11;
-int arm = 12;
-int hold = 10;
 
+// display preSet
 uint8_t stby[] = {
   SEG_A | SEG_F | SEG_G | SEG_C | SEG_D,      // S
   SEG_F | SEG_G | SEG_E | SEG_D,              // t
@@ -31,6 +32,12 @@ uint8_t safe[] = {
   SEG_D | SEG_E | SEG_G | SEG_F | SEG_A           // e
 };
 
+// buttons
+int rstButton = 9;
+int fireButton = 11;
+int armButton = 12;
+int holdButton = 10;
+
 
 //rf69 init
 #define RF69_FREQ 434.0
@@ -38,6 +45,27 @@ uint8_t safe[] = {
 #define RFM69_INT 14
 
 RH_RF69 rf69(RFM69_CS, RFM69_INT);
+
+
+// telemetry vars
+struct {
+  int countDown;
+  int holdStatus;
+  int armStatus;
+} radiopacket;
+
+
+// timing vars
+unsigned long blinkMS;
+uint32_t transmitMs;
+unsigned long timerMS;
+
+// countdown sequence vars
+int countDWN_STATE = 0;
+int countDWN = -21;
+int switchFlag = 1;
+
+/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 void setup() {
 
@@ -55,10 +83,10 @@ void setup() {
   pinMode(py2LED, OUTPUT);
 
   // button pinmode set
-  pinMode(rst, INPUT_PULLUP);
-  pinMode(fire, INPUT_PULLUP);
-  pinMode(arm, INPUT_PULLUP);
-  pinMode(hold, INPUT_PULLUP);
+  pinMode(rstButton, INPUT_PULLUP);
+  pinMode(fireButton, INPUT_PULLUP);
+  pinMode(armButton, INPUT_PULLUP);
+  pinMode(holdButton, INPUT_PULLUP);
 
   // rfm69 init
   if (!rf69.init()) {
@@ -89,51 +117,48 @@ void setup() {
   
 }
 
-unsigned long blinkMS;
-int x = 1;
+
 void blinkSTBY(){
+  // blink the standby text on screen
   if (millis() - blinkMS >= 500){
 
-    if (x == 1){
+    if (switchFlag == 1){
       display.setSegments(stby);
-      x = 2;
+      switchFlag = 2;
     }
-    else if (x == 2){
+    else if (switchFlag == 2){
       display.clear();
-      x = 1;
-
+      switchFlag = 1;
     }
-    
-    
     blinkMS = millis();
   }
-
-
 }
 
-int start = -21;
 
-unsigned long timerMS;
-void timer(){
-  if(start != 0){
+void AutoSequence(){
+
+  // auto sequence starts from T-20 and ends at T 0
+  if(countDWN != 0){
     if (millis() - timerMS >= 1000){
     timerMS = millis();
     
-    start += 1;
-    display.showNumberDec(start);
+    countDWN += 1;
+    display.showNumberDec(countDWN);
     }
   }
 
-  if (start == 0){
+
+  // when auto sequence has hit T = 0, the 0 will blink
+  if (countDWN == 0){
     if (millis() - blinkMS >= 250){
 
-    if (x == 1){
+    if (switchFlag == 1){
       display.showNumberDec(0000);
-      x = 2;
+      switchFlag = 2;
     }
-    else if (x == 2){
+    else if (switchFlag == 2){
       display.clear();
-      x = 1;
+      switchFlag = 1;
 
     }
     
@@ -146,44 +171,42 @@ void timer(){
   
 }
 
-int packetnum = 0;
 void sendPackets(){
-  int radiopacket = start;
-  // itoa(packetnum++, radiopacket+13, 10);
-
-  // Send a message!
-  rf69.send((uint8_t *)radiopacket,2);
-  rf69.waitPacketSent();
+  // tlm packet data update
+  radiopacket.countDown = countDWN;
+  radiopacket.holdStatus = digitalRead(holdButton);
+  radiopacket.armStatus = digitalRead(armButton);
+  
+  // send packets
+  if (millis() - transmitMs >= 500){
+    transmitMs = millis();
+    rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
+    rf69.waitPacketSent();
+  }
 }
 
-int fired = 0;
-uint32_t transmitMs;
-
 void loop() {
-
-  Serial.println("hi");
-  if (digitalRead(rst) == LOW){
-    start = -21;
-    fired = 0;
+  // reset button
+  if ((digitalRead(rstButton) == LOW) && (countDWN != 0)){
+    countDWN = -21;
+    countDWN_STATE = 0;
   }
 
-  if((digitalRead(arm) == LOW) && (fired != 1)){
+  // arm button
+  if((digitalRead(armButton) == LOW) && (countDWN_STATE != 1)){
     blinkSTBY();
   }
-  else if (digitalRead(arm) == HIGH){
+  else if (digitalRead(armButton) == HIGH){
     display.setSegments(safe);
-
   }
 
-  if ((((digitalRead(fire) == LOW)) or (fired == 1)) && (digitalRead(arm) == LOW) && (digitalRead(hold) == LOW)){
-    timer();
-    fired = 1;
-
-    if (millis() - transmitMs >= 500){
-      sendPackets();
-    }
-
+  // count sequence begin button
+  if ((((digitalRead(fireButton) == LOW)) or (countDWN_STATE == 1)) && (digitalRead(armButton) == LOW) && (digitalRead(holdButton) == LOW)){
+    AutoSequence();
+    countDWN_STATE = 1;
   }
 
+  // send telemetry packets 
+  sendPackets();
 
 }
