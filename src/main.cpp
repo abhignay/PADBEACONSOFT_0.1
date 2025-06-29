@@ -49,9 +49,49 @@ RH_RF69 rf69(RFM69_CS, RFM69_INT);
 
 // telemetry vars
 struct {
-  int countDown;
-  int holdStatus;
-  int armStatus;
+  // raw imu data
+  float tlmAccX;
+  float tlmAccY;
+  float tlmAccZ;
+  float tlmGyroX;
+  float tlmGyroY;
+  float tlmGyroZ;
+
+  // imu integrated data
+  float tlmVelX;
+  float tlmVelY;
+  float tlmVelZ;
+  float tlmOriX;
+  float tlmOriY;
+  float tlmOriZ;
+
+  // baro data
+  float tlmBaroAlt;
+  float tlmBaroPres;
+  float tlmBaroTem;
+
+  // pyro shit
+  float tlmPyro1;
+  float tlmPyro2;
+
+  // gnss stuff
+  float tlmGNSSfix;
+  float tlmGNSSsats;
+  float tlmGNSSposUnc;
+  float tlmGNSSvelUnc;
+
+  // servo values
+  float tlmServXPos;
+  float tlmServXNeg;
+  float tlmServYPos;
+  float tlmServYNeg;
+  float tlmServStatus;
+
+  // tlm general
+  float tlmWDT;
+  float tlmSig;
+  float tlmRate;
+  
 } radiopacket;
 
 
