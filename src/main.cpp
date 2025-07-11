@@ -70,6 +70,9 @@ struct {
   float tlmBaroPres;
   float tlmBaroTem;
 
+} radiopacket;
+
+struct {
   // pyro shit
   float tlmPyro1;
   float tlmPyro2;
@@ -88,11 +91,9 @@ struct {
   float tlmServStatus;
 
   // tlm general
-  float tlmWDT;
   float tlmSig;
-  float tlmRate;
-  
-} radiopacket;
+
+} radiopacket2;
 
 
 // timing vars
@@ -211,42 +212,110 @@ void AutoSequence(){
   
 }
 
-void sendPackets(){
-  // tlm packet data update
-  radiopacket.countDown = countDWN;
-  radiopacket.holdStatus = digitalRead(holdButton);
-  radiopacket.armStatus = digitalRead(armButton);
+// void sendPackets(){
+//   // // tlm packet data update
+//   // radiopacket.countDown = countDWN;
+//   // radiopacket.holdStatus = digitalRead(holdButton);
+//   // radiopacket.armStatus = digitalRead(armButton);
   
-  // send packets
-  if (millis() - transmitMs >= 500){
-    transmitMs = millis();
-    rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
-    rf69.waitPacketSent();
+//   // send packets
+//   if (millis() - transmitMs >= 500){
+//     transmitMs = millis();
+//     rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
+//     rf69.waitPacketSent();
+//   }
+// }
+
+enum PacketType : uint8_t {
+  TYPE_TELEMETRY = 1,
+  TYPE_STATUS = 2
+};
+
+void recvPackets(){
+  if (rf69.available()) {
+
+
+    Serial.println("Availble");
+    uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
+    uint8_t len = sizeof(buf);
+    if (rf69.recv(buf, &len)) {
+
+      PacketType type = static_cast<PacketType>(buf[0]);
+
+      if (type == TYPE_TELEMETRY && len == sizeof(radiopacket)) {  // Ensure correct size
+        memcpy(&radiopacket, buf, sizeof(radiopacket));  // Copy received data into struct
+
+        Serial.print(radiopacket.tlmAccX);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmAccY);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmAccZ);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmGyroX);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmGyroY);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmGyroZ);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmVelX);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmVelY);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmVelZ);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmOriX);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmOriY);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmOriZ);
+        Serial.print(", ");
+        
+        Serial.print(radiopacket.tlmBaroAlt);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmBaroPres);
+        Serial.print(", ");
+        Serial.print(radiopacket.tlmBaroTem);
+
+        
+      }
+
+      if (type == TYPE_STATUS && len == sizeof(radiopacket2)) {  // Ensure correct size
+        memcpy(&radiopacket2, buf, sizeof(radiopacket2));  // Copy received data into struct
+        
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmPyro1);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmPyro2);
+        Serial.print(", ");
+
+        Serial.print(radiopacket2.tlmGNSSfix);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSsats);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSposUnc);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSvelUnc);
+        Serial.print(", ");
+
+        Serial.print(radiopacket2.tlmServXPos);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServXNeg);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServYPos);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServYNeg);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServStatus);
+        Serial.print(", ");
+
+        Serial.println(radiopacket2.tlmSig);
+
+      }
+    }
   }
 }
 
 void loop() {
-  // reset button
-  if ((digitalRead(rstButton) == LOW) && (countDWN != 0)){
-    countDWN = -21;
-    countDWN_STATE = 0;
-  }
-
-  // arm button
-  if((digitalRead(armButton) == LOW) && (countDWN_STATE != 1)){
-    blinkSTBY();
-  }
-  else if (digitalRead(armButton) == HIGH){
-    display.setSegments(safe);
-  }
-
-  // count sequence begin button
-  if ((((digitalRead(fireButton) == LOW)) or (countDWN_STATE == 1)) && (digitalRead(armButton) == LOW) && (digitalRead(holdButton) == LOW)){
-    AutoSequence();
-    countDWN_STATE = 1;
-  }
-
-  // send telemetry packets 
-  sendPackets();
+  recvPackets();
 
 }
