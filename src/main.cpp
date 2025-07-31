@@ -230,15 +230,15 @@ void AutoSequence(){
 
 void recvPackets(){
   if (rf69.available()) {
-
-
-    Serial.println("Availble");
     uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
     uint8_t len = sizeof(buf);
+
     if (rf69.recv(buf, &len)) {
+
+      // packet 1 
       if (len == sizeof(radiopacket)) {  // Ensure correct size
         memcpy(&radiopacket, buf, sizeof(radiopacket));  // Copy received data into struct
-
+        Serial.print("RadioPacket1 Data: ");
         Serial.print(radiopacket.tlmAccX);
         Serial.print(", ");
         Serial.print(radiopacket.tlmAccY);
@@ -268,48 +268,48 @@ void recvPackets(){
         Serial.print(", ");
         Serial.print(radiopacket.tlmBaroPres);
         Serial.print(", ");
-        Serial.print(radiopacket.tlmBaroTem);
+        Serial.println(radiopacket.tlmBaroTem);
 
         
       }
 
-      // if (len == sizeof(radiopacket2)) {  // Ensure correct size
-      //   memcpy(&radiopacket2, buf, sizeof(radiopacket2));  // Copy received data into struct
+      // packet 2
+      if (len == sizeof(radiopacket2)) {  // Ensure correct size
+        memcpy(&radiopacket2, buf, sizeof(radiopacket2));  // Copy received data into struct
         
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmPyro1);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmPyro2);
-      //   Serial.print(", ");
+        Serial.print("Radiopacket 2 Data: ");
+        Serial.print(radiopacket2.tlmPyro1);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmPyro2);
+        Serial.print(", ");
 
-      //   Serial.print(radiopacket2.tlmGNSSfix);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmGNSSsats);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmGNSSposUnc);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmGNSSvelUnc);
-      //   Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSfix);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSsats);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSposUnc);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmGNSSvelUnc);
+        Serial.print(", ");
 
-      //   Serial.print(radiopacket2.tlmServXPos);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmServXNeg);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmServYPos);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmServYNeg);
-      //   Serial.print(", ");
-      //   Serial.print(radiopacket2.tlmServStatus);
-      //   Serial.print(", ");
+        Serial.print(radiopacket2.tlmServXPos);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServXNeg);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServYPos);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServYNeg);
+        Serial.print(", ");
+        Serial.print(radiopacket2.tlmServStatus);
+        Serial.print(", ");
 
-      //   Serial.println(radiopacket2.tlmSig);
+        Serial.println(radiopacket2.tlmSig);
 
-      // }
+      }
     }
   }
 }
 
 void loop() {
   recvPackets();
-
 }
