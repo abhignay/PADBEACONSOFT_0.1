@@ -1,43 +1,13 @@
 #include <Arduino.h>
-#include "TM1637Display.h"
 #include <RH_RF69.h>
 #include <SPI.h>
-
 
 /*                                                               DEFINES AND VARIABLES
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define CLK 0
-#define DIO 1
-
-int py1LED = 6;
-int py2LED = 7;
-
-// display init
-TM1637Display display(CLK, DIO);
-
-
-// display preSet
-uint8_t stby[] = {
-  SEG_A | SEG_F | SEG_G | SEG_C | SEG_D,      // S
-  SEG_F | SEG_G | SEG_E | SEG_D,              // t
-  SEG_F | SEG_E | SEG_D | SEG_C | SEG_G,      // b
-  SEG_F | SEG_G | SEG_B | SEG_C | SEG_D      // y
-};
-
-uint8_t safe[] = {
-  SEG_A | SEG_F | SEG_G | SEG_C | SEG_D,          // s
-  SEG_E | SEG_F | SEG_A | SEG_B | SEG_G | SEG_C,  // a
-  SEG_E | SEG_G | SEG_F | SEG_A,                  // f
-  SEG_D | SEG_E | SEG_G | SEG_F | SEG_A           // e
-};
-
-// buttons
-int rstButton = 9;
-int fireButton = 11;
-int armButton = 12;
-int holdButton = 10;
-
+// LEDs
+int LED1 = 6;
+int LED2 = 7;
 
 //rf69 init
 #define RF69_FREQ 434.0
@@ -65,10 +35,11 @@ struct {
   float tlmOriY;
   float tlmOriZ;
 
-  // baro data
+  // baro/alt data
   float tlmBaroAlt;
   float tlmBaroPres;
   float tlmBaroTem;
+  int16_t tlmLidarAlt;
 
 } radiopacket;
 
@@ -92,19 +63,14 @@ struct {
 
   // tlm general
   float tlmSig;
+  int tlmState;
 
 } radiopacket2;
 
 
 // timing vars
-unsigned long blinkMS;
 uint32_t transmitMs;
 unsigned long timerMS;
-
-// countdown sequence vars
-int countDWN_STATE = 0;
-int countDWN = -21;
-int switchFlag = 1;
 
 /*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
@@ -120,14 +86,8 @@ void setup() {
   SPI.begin();
 
   // LED setup
-  pinMode(py1LED, OUTPUT);
-  pinMode(py2LED, OUTPUT);
-
-  // button pinmode set
-  pinMode(rstButton, INPUT_PULLUP);
-  pinMode(fireButton, INPUT_PULLUP);
-  pinMode(armButton, INPUT_PULLUP);
-  pinMode(holdButton, INPUT_PULLUP);
+  pinMode(LED1, OUTPUT);
+  pinMode(LED2, OUTPUT);
 
   // rfm69 init
   if (!rf69.init()) {
@@ -148,83 +108,24 @@ void setup() {
   uint8_t key[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
                     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
   rf69.setEncryptionKey(key);
-
-  // display init
-  display.setBrightness(7); // Set the brightness of the display (0-7)
-  display.clear(); // Clear the display
-  display.setSegments(safe);
-
-  digitalWrite(py1LED, HIGH);
   
 }
 
+// packet transmission
 
-void blinkSTBY(){
-  // blink the standby text on screen
-  if (millis() - blinkMS >= 500){
-
-    if (switchFlag == 1){
-      display.setSegments(stby);
-      switchFlag = 2;
-    }
-    else if (switchFlag == 2){
-      display.clear();
-      switchFlag = 1;
-    }
-    blinkMS = millis();
+void sendPackets(){
+  // // tlm packet data update
+  // radiopacket.countDown = countDWN;
+  // radiopacket.holdStatus = digitalRead(holdButton);
+  // radiopacket.armStatus = digitalRead(armButton);
+  
+  // send packets
+  if (millis() - transmitMs >= 500){
+    transmitMs = millis();
+    rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
+    rf69.waitPacketSent();
   }
 }
-
-
-void AutoSequence(){
-
-  // auto sequence starts from T-20 and ends at T 0
-  if(countDWN != 0){
-    if (millis() - timerMS >= 1000){
-    timerMS = millis();
-    
-    countDWN += 1;
-    display.showNumberDec(countDWN);
-    }
-  }
-
-
-  // when auto sequence has hit T = 0, the 0 will blink
-  if (countDWN == 0){
-    if (millis() - blinkMS >= 250){
-
-    if (switchFlag == 1){
-      display.showNumberDec(0000);
-      switchFlag = 2;
-    }
-    else if (switchFlag == 2){
-      display.clear();
-      switchFlag = 1;
-
-    }
-    
-    
-    blinkMS = millis();
-  }
-    
-  }
-  
-  
-}
-
-// void sendPackets(){
-//   // // tlm packet data update
-//   // radiopacket.countDown = countDWN;
-//   // radiopacket.holdStatus = digitalRead(holdButton);
-//   // radiopacket.armStatus = digitalRead(armButton);
-  
-//   // send packets
-//   if (millis() - transmitMs >= 500){
-//     transmitMs = millis();
-//     rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
-//     rf69.waitPacketSent();
-//   }
-// }
 
 
 
@@ -268,7 +169,9 @@ void recvPackets(){
         Serial.print(", ");
         Serial.print(radiopacket.tlmBaroPres);
         Serial.print(", ");
-        Serial.println(radiopacket.tlmBaroTem);
+        Serial.print(radiopacket.tlmBaroTem);
+        Serial.print(", ");
+        Serial.println(radiopacket.tlmLidarAlt);
 
         
       }
@@ -303,7 +206,9 @@ void recvPackets(){
         Serial.print(radiopacket2.tlmServStatus);
         Serial.print(", ");
 
-        Serial.println(radiopacket2.tlmSig);
+        Serial.print(radiopacket2.tlmSig);
+        Serial.print(", ");
+        Serial.println(radiopacket2.tlmState);
 
       }
     }
