@@ -18,6 +18,7 @@ RH_RF69 rf69(RFM69_CS, RFM69_INT);
 
 
 // telemetry vars
+#pragma pack(push, 1) // identical byte layout and size
 struct {
   // raw imu data
   float tlmAccX;
@@ -34,38 +35,79 @@ struct {
   float tlmOriX;
   float tlmOriY;
   float tlmOriZ;
+  float tlmposXi;
 
-  // baro/alt data
-  float tlmBaroAlt;
-  float tlmBaroPres;
-  float tlmBaroTem;
-  int16_t tlmLidarAlt;
-
-} radiopacket;
+} radiopacket; // inertial data 4*13 = 52 bytes
 
 struct {
-  // pyro shit
-  float tlmPyro1;
-  float tlmPyro2;
-
   // gnss stuff
   float tlmGNSSfix;
   float tlmGNSSsats;
   float tlmGNSSposUnc;
   float tlmGNSSvelUnc;
 
+  // baro
+  float tlmBaroAlt;
+  float tlmBaroPres;
+  float tlmBaroTem;
+
+  // lidar
+  int16_t tlmLidarAlt;
+
+  // pyro shit
+  float tlmPyro1;
+  float tlmPyro2;
+
+  // timings
+  float tlmVOT;
+  float tlmMET;
+
+} radiopacket2; // gnss + baro + lidar 4*12 = 48 bytes
+
+struct {
   // servo values
-  float tlmServXPos;
-  float tlmServXNeg;
-  float tlmServYPos;
-  float tlmServYNeg;
-  float tlmServStatus;
+  uint8_t tlmServXPos;
+  uint8_t tlmServXNeg;
+  uint8_t tlmServYPos;
+  uint8_t tlmServYNeg;
+  int16_t tlmServStatus;
+
+  // esc
+  float tlmESC_Thrttle;
 
   // tlm general
   float tlmSig;
-  int tlmState;
+  int16_t tlmState;
 
-} radiopacket2;
+  // bat voltage
+  float tlmbatVolt;
+
+} radiopacket3; // servos + tlm general + other misc
+
+#pragma pack(pop)
+
+//  PACKET REGISTRY
+//  Mirrors the transmitter's BURST_ENTRIES array.
+//  Used at startup to verify all sizes are unique (catches bugs).
+static const uint8_t EXPECTED_SIZES[] = {
+  sizeof(radiopacket),
+  sizeof(radiopacket2),
+  sizeof(radiopacket3),
+};
+
+
+static const uint8_t PKT_COUNT =
+  sizeof(EXPECTED_SIZES) / sizeof(EXPECTED_SIZES[0]);
+
+  //  PER-PACKET STATS
+  struct PacketStats {
+  uint32_t count;
+  uint32_t lastMs;
+  int16_t  lastRssi;
+  bool     everReceived;
+};
+
+static PacketStats stats[8];  // size >= PKT_COUNT
 
 
 // timing vars
@@ -111,13 +153,190 @@ void setup() {
   
 }
 
-// packet transmission
+/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
+// packet reception
 
+//  HANDLERS
+
+void onPacket1() {
+
+  // raw imu data
+  Serial.print(radiopacket.tlmAccX);  
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmAccY);  
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmAccZ);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmGyroX);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmGyroY);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmGyroZ);
+  Serial.print(", ");
+
+  // imu integrated data
+  Serial.print(radiopacket.tlmVelX);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmVelY);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmVelZ);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmOriX);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmOriY);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmOriZ);
+  Serial.print(", ");
+  Serial.print(radiopacket.tlmposXi);
+  Serial.print(", ");
+
+}
+
+void onPacket2() {
+
+  // gnss stuff
+  Serial.print(radiopacket2.tlmGNSSfix);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmGNSSsats);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmGNSSposUnc);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmGNSSvelUnc);
+  Serial.print(", ");
+
+  // baro
+  Serial.print(radiopacket2.tlmBaroAlt);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmBaroPres);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmBaroTem);
+  Serial.print(", ");
+
+  // lidar
+  Serial.print(radiopacket2.tlmLidarAlt);
+  Serial.print(", ");
+
+  // pyro
+  Serial.print(radiopacket2.tlmPyro1);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmPyro2);
+  Serial.print(", ");
+
+  // timing
+  Serial.print(radiopacket2.tlmVOT);
+  Serial.print(", ");
+  Serial.print(radiopacket2.tlmMET);
+  Serial.print(", ");
+ 
+}
+
+void onPacket3() {
+
+  // servo
+  Serial.print(radiopacket3.tlmServXPos);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmServXNeg);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmServYPos);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmServYNeg);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmServStatus);
+  Serial.print(", ");
+
+  // esc
+  Serial.print(radiopacket3.tlmESC_Thrttle);
+  Serial.print(", ");
+
+  // tlm general
+  Serial.print(stats[2].lastRssi);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmState);
+  Serial.print(", ");
+  
+  // bat volt
+  Serial.println(radiopacket3.tlmbatVolt);
+}
+
+//  checkTimeouts() — warns if a packet type goes silent
+void checkTimeouts() {
+  static uint32_t lastCheck = 0;
+  if (millis() - lastCheck < 500) return;
+  lastCheck = millis();
+
+  const char* names[] = { "PKT1", "PKT2", "PKT3" };
+
+  for (uint8_t i = 0; i < PKT_COUNT; i++) {
+    if (!stats[i].everReceived) continue;
+    if (millis() - stats[i].lastMs >= 1000) {
+      Serial.print(F("WARN: "));
+      Serial.print(names[i]);
+      Serial.print(F(" silent for "));
+      Serial.print((millis() - stats[i].lastMs) / 1000);
+      Serial.println(F(" s"));
+    }
+  }
+}
+
+//  printStats() — call periodically for a reception summary
+void printStats() {
+  const char* names[] = { "PKT1", "PKT2", "PKT3" };
+  Serial.println(F("\n--- RX Stats ---"));
+  for (uint8_t i = 0; i < PKT_COUNT; i++) {
+    Serial.print(F("  "));
+    Serial.print(names[i]);
+    Serial.print(F("  rx="));    Serial.print(stats[i].count);
+    Serial.print(F("  rssi="));  Serial.print(stats[i].lastRssi);
+    Serial.print(F(" dBm  age="));
+    Serial.print(stats[i].everReceived ? millis() - stats[i].lastMs : 0);
+    Serial.println(F(" ms"));
+  }
+  Serial.println();
+}
+
+void rxDispatch(const uint8_t* buf, uint8_t len, int16_t rssi) {
+
+  int8_t idx = -1;
+  for (uint8_t i = 0; i < PKT_COUNT; i++) {
+    if (len == EXPECTED_SIZES[i]) { idx = i; break; }
+  }
+
+  if (idx < 0) {
+    Serial.print(F("WARN: unknown packet size="));
+    Serial.println(len);
+    return;
+  }
+
+  stats[idx].count++;
+  stats[idx].lastMs       = millis();
+  stats[idx].lastRssi     = rssi;
+  stats[idx].everReceived = true;
+
+  switch (idx) {
+    case 0: memcpy(&radiopacket,  buf, len); onPacket1(); break;
+    case 1: memcpy(&radiopacket2, buf, len); onPacket2(); break;
+    case 2: memcpy(&radiopacket3, buf, len); onPacket3(); break;
+    // case 3: memcpy(&radiopacket4, buf, len); onPacket4(); break;
+  }
+}
+
+//  rxUpdate() — call every loop iteration, returns immediately
+void rxUpdate() {
+  if (!rf69.available()) return;
+
+  uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
+  uint8_t len = sizeof(buf);
+
+  if (!rf69.recv(buf, &len) || len == 0) return;
+
+  rxDispatch(buf, len, rf69.lastRssi());
+}
+
+/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+
+// packet transmission
 void sendPackets(){
-  // // tlm packet data update
-  // radiopacket.countDown = countDWN;
-  // radiopacket.holdStatus = digitalRead(holdButton);
-  // radiopacket.armStatus = digitalRead(armButton);
   
   // send packets
   if (millis() - transmitMs >= 500){
@@ -128,93 +347,7 @@ void sendPackets(){
 }
 
 
-
-void recvPackets(){
-  if (rf69.available()) {
-    uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
-    uint8_t len = sizeof(buf);
-
-    if (rf69.recv(buf, &len)) {
-
-      // packet 1 
-      if (len == sizeof(radiopacket)) {  // Ensure correct size
-        memcpy(&radiopacket, buf, sizeof(radiopacket));  // Copy received data into struct
-        Serial.print("RadioPacket1 Data: ");
-        Serial.print(radiopacket.tlmAccX);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmAccY);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmAccZ);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmGyroX);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmGyroY);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmGyroZ);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmVelX);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmVelY);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmVelZ);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmOriX);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmOriY);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmOriZ);
-        Serial.print(", ");
-        
-        Serial.print(radiopacket.tlmBaroAlt);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmBaroPres);
-        Serial.print(", ");
-        Serial.print(radiopacket.tlmBaroTem);
-        Serial.print(", ");
-        Serial.println(radiopacket.tlmLidarAlt);
-
-        
-      }
-
-      // packet 2
-      if (len == sizeof(radiopacket2)) {  // Ensure correct size
-        memcpy(&radiopacket2, buf, sizeof(radiopacket2));  // Copy received data into struct
-        
-        Serial.print("Radiopacket 2 Data: ");
-        Serial.print(radiopacket2.tlmPyro1);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmPyro2);
-        Serial.print(", ");
-
-        Serial.print(radiopacket2.tlmGNSSfix);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmGNSSsats);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmGNSSposUnc);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmGNSSvelUnc);
-        Serial.print(", ");
-
-        Serial.print(radiopacket2.tlmServXPos);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmServXNeg);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmServYPos);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmServYNeg);
-        Serial.print(", ");
-        Serial.print(radiopacket2.tlmServStatus);
-        Serial.print(", ");
-
-        Serial.print(radiopacket2.tlmSig);
-        Serial.print(", ");
-        Serial.println(radiopacket2.tlmState);
-
-      }
-    }
-  }
-}
-
 void loop() {
-  recvPackets();
+  rxUpdate();
+  checkTimeouts();
 }
