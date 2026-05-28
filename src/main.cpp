@@ -84,6 +84,28 @@ struct {
 
 } radiopacket3; // servos + tlm general + other misc
 
+struct {
+  // camera
+  int8_t cmdCamState;
+
+  // motors
+  int8_t cmdMotorState;
+
+  //calibrations
+  int8_t cmdCalibration;
+  
+  // test
+  int8_t cmdVehTest;
+
+  // servo
+  int8_t cmdServoStatus;
+  int8_t cmdServoPos;
+
+  // vehicle controls
+  int8_t cmdVehControls;
+
+} commandPacket;
+
 #pragma pack(pop)
 
 //  PACKET REGISTRY
@@ -335,13 +357,195 @@ void rxUpdate() {
 /*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 
+/* BUTTON HANDLING
+
+First two bits designate the type of system
+Last two bits designate the function
+
+0x1 - Cameras
+0x1B - Camera ON
+0x12 - Camera OFF
+
+0x3 - Motors
+0x36 - Motor 70%
+0x33 - Motors 20%
+0x3D - Motor OFF 0% throttle
+
+0x5 - Calibration
+0x58 - Acceleration Calibration
+0x53 - Gyro Calibration
+0x5F - Baro Calibration
+0x51 - LiDar calibration
+
+0x6 - Vehicle Test
+0x66 - TVC test
+0x6C - Motor test
+
+0x7 - Servo
+0x78 - Lock Servos
+0x73 - Unlock Servos
+0x76 - -1 degrees
+0x75 - -2 degrees
+0x7A - -3 degrees
+0x7B - +1 degrees
+0x7D - +2 degrees
+0x7F - +3 degrees
+
+0xF - Vehicle Controls
+0xFD - Auto launch
+0xF4 - Land vehicle
+
+*/
+
+// read GCS command
+
+void readGCS(){
+
+  // set all command states to a null value therefore only one state changes when the button is pressed and packet transmitted
+  commandPacket.cmdCamState = -1;
+  commandPacket.cmdMotorState = -1;
+  commandPacket.cmdCalibration = -1;
+  commandPacket.cmdVehTest = -1;
+  commandPacket.cmdServoStatus = -1;
+  commandPacket.cmdVehControls = -1;
+
+
+  // if button pressed update state
+  if (Serial.available()) {
+    char data = Serial.read();
+
+    switch(data)
+    {
+      /*---------------------------------------------------------------------------------- CAMERA --------------------------------------------------------------------------------------------------*/
+      case 0x1B: // camera ON
+
+        commandPacket.cmdCamState = 1;
+        break;
+
+      case 0x12: // camera OFF
+
+        commandPacket.cmdCamState = 0;
+        break;
+
+      /*----------------------------------------------------------------------------------- MOTORS --------------------------------------------------------------------------------------------------*/
+
+      case 0x36: // Motors 70%
+
+        commandPacket.cmdMotorState = 7;
+        break;
+
+      case 0x33: // Motors 20%
+
+        commandPacket.cmdMotorState = 2;
+        break;
+      
+      case 0x3D: // Motors 0%/OFF
+
+        commandPacket.cmdMotorState = 0;
+        break;
+      
+      /*--------------------------------------------------------------------------------- CALIBRATION --------------------------------------------------------------------------------------------------*/
+      
+      case 0x58: // Accel Calib
+
+        commandPacket.cmdCalibration = 0;
+        break;
+      
+      case 0x53: // Gyro Calib
+
+        commandPacket.cmdCalibration = 1;
+        break;
+      
+      case 0x5F: // Baro Calib
+
+        commandPacket.cmdCalibration = 2;
+        break;
+      
+      case 0x51: // LiDaR Calib
+
+        commandPacket.cmdCalibration = 3;
+        break;
+      
+      /*--------------------------------------------------------------------------------- VEHICLE TESTS --------------------------------------------------------------------------------------------------*/
+      
+      case 0x66: // TVC Testing
+
+        commandPacket.cmdVehTest = 0;
+        break;
+
+      case 0x6C: // Motor Test
+
+        commandPacket.cmdVehTest = 1;
+        break;
+
+      /*--------------------------------------------------------------------------------------- SERVO --------------------------------------------------------------------------------------------------*/
+
+      case 0x78: // Lock Servos
+
+        commandPacket.cmdServoStatus = 0;
+        break;
+
+      case 0x73: // Unlock Servos
+
+        commandPacket.cmdServoStatus = 1;
+        break;
+
+      case 0x76: // -1 degrees
+
+        commandPacket.cmdServoPos = 0;
+        break;
+
+      case 0x75: // -2 degrees
+
+        commandPacket.cmdServoPos = 1;
+        break;
+
+      case 0x7A: // -3 degrees
+
+        commandPacket.cmdServoPos = 2;
+        break;
+      
+      case 0x7B: // +1 degrees
+
+        commandPacket.cmdServoPos = 3;
+        break;
+
+      case 0x7D: // +2 degrees
+
+        commandPacket.cmdServoPos = 4;
+        break;
+
+      case 0x7F: // +3 degrees
+
+        commandPacket.cmdServoPos = 5;
+        break;
+
+      /*----------------------------------------------------------------------------------- VEHICLE CONTROLS --------------------------------------------------------------------------------------------------*/
+      
+      case 0xFD: // Auto launch
+
+        commandPacket.cmdVehControls = 0;
+        break;
+
+      case 0xF4: // Land vehicle  
+
+        commandPacket.cmdVehControls = 1;
+        break;
+
+    }
+  } 
+}
+
 // packet transmission
-void sendPackets(){
-  
+void cmdUpdate(){
+
   // send packets
-  if (millis() - transmitMs >= 500){
+  if (millis() - transmitMs >= 200){
     transmitMs = millis();
-    rf69.send((uint8_t *)&radiopacket, sizeof(radiopacket));
+
+    readGCS();
+
+    rf69.send((uint8_t *)&commandPacket, sizeof(commandPacket));
     rf69.waitPacketSent();
   }
 }
@@ -350,4 +554,8 @@ void sendPackets(){
 void loop() {
   rxUpdate();
   checkTimeouts();
+
+  if (Serial.available()){
+    cmdUpdate(); // only send commands when a button is pressed
+  }
 }

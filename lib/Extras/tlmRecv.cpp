@@ -1,14 +1,9 @@
 // ================================================================
-//  RFM69 BURST RECEIVER — non-blocking
-//
-//  Matches the burst transmitter exactly.
-//  Identifies packets by size — each struct must be a unique size.
-//  No ACKs (transmitter doesn't expect them).
-//  No waitPacketSent(), no delay(), no blocking anywhere.
+//  RFM69 BURST RECEIVER — with uplink command send
+//  Non-blocking throughout.
 // ================================================================
 
 #include <RH_RF69.h>
-#include <Arduino.h>
 
 // ----------------------------------------------------------------
 //  Pins / radio config — must match transmitter
@@ -25,12 +20,14 @@ uint8_t enc_key[] = {
 RH_RF69 rf69(RF69_CS, RF69_INT);
 
 // ----------------------------------------------------------------
-//  How long before a packet type is considered "lost"
+//  Timing
 // ----------------------------------------------------------------
-#define PACKET_TIMEOUT_MS  1000
+#define PACKET_TIMEOUT_MS  1000   // warn if a downlink type goes silent
+#define CMD_INTERVAL_MS     200   // how often to send a command uplink
 
 // ================================================================
-//  STRUCTS — must be byte-for-byte identical to the transmitter
+//  DOWNLINK STRUCTS  (transmitter → receiver)
+//  Must be byte-for-byte identical to the transmitter.
 // ================================================================
 #pragma pack(push, 1)
 
@@ -48,6 +45,7 @@ struct Packet2_t {
   float tlmServXPos, tlmServXNeg, tlmServYPos, tlmServYNeg;
   float tlmServStatus;
   float tlmSig;
+  float tlmVbat;
 } radiopacket2;
 
 struct Packet3_t {
@@ -55,20 +53,24 @@ struct Packet3_t {
   int32_t tlmState;
 } radiopacket3;
 
-// Add new structs here — then add a case in rxDispatch() below
+// ================================================================
+//  UPLINK STRUCT  (receiver → transmitter)
+// ================================================================
+struct CmdPacket_t {
+  uint8_t cmdArm;
+  uint8_t cmdAbort;
+  float   cmdSetpoint;
+} cmdPacket;
 
 #pragma pack(pop)
 
 // ================================================================
-//  PACKET REGISTRY
-//  Mirrors the transmitter's BURST_ENTRIES array.
-//  Used at startup to verify all sizes are unique (catches bugs).
+//  DOWNLINK DISPATCH TABLE
 // ================================================================
 static const uint8_t EXPECTED_SIZES[] = {
   sizeof(radiopacket),
   sizeof(radiopacket2),
   sizeof(radiopacket3),
-  // sizeof(radiopacket4),  <- add when you add a struct
 };
 static const uint8_t PKT_COUNT =
   sizeof(EXPECTED_SIZES) / sizeof(EXPECTED_SIZES[0]);
@@ -82,22 +84,19 @@ struct PacketStats {
   int16_t  lastRssi;
   bool     everReceived;
 };
-
-static PacketStats stats[8];  // size >= PKT_COUNT
+static PacketStats stats[8];   // size >= PKT_COUNT
 
 // ================================================================
-//  rxDispatch()
-//  Identifies packet by size, copies bytes, calls handler.
+//  DOWNLINK DISPATCH & HANDLERS
 // ================================================================
 void rxDispatch(const uint8_t* buf, uint8_t len, int16_t rssi) {
-
   int8_t idx = -1;
   for (uint8_t i = 0; i < PKT_COUNT; i++) {
     if (len == EXPECTED_SIZES[i]) { idx = i; break; }
   }
 
   if (idx < 0) {
-    Serial.print(F("WARN: unknown packet size="));
+    Serial.print(F("WARN: unknown downlink size="));
     Serial.println(len);
     return;
   }
@@ -115,32 +114,28 @@ void rxDispatch(const uint8_t* buf, uint8_t len, int16_t rssi) {
   }
 }
 
-// ================================================================
-//  HANDLERS — put your processing / forwarding logic here
-// ================================================================
-
 void onPacket1() {
   Serial.print(F("[PKT1]"));
   Serial.print(F(" Acc="));
   Serial.print(radiopacket.tlmAccX, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmAccY, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmAccZ, 2);
-  Serial.print(F(" | Gyro="));
+  Serial.print(F(" Gyro="));
   Serial.print(radiopacket.tlmGyroX, 2); Serial.print(F(","));
   Serial.print(radiopacket.tlmGyroY, 2); Serial.print(F(","));
   Serial.print(radiopacket.tlmGyroZ, 2);
-  Serial.print(F(" | Vel="));
+  Serial.print(F(" Vel="));
   Serial.print(radiopacket.tlmVelX, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmVelY, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmVelZ, 2);
-  Serial.print(F(" | Ori="));
+  Serial.print(F(" Ori="));
   Serial.print(radiopacket.tlmOriX, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmOriY, 2);  Serial.print(F(","));
   Serial.print(radiopacket.tlmOriZ, 2);
-  Serial.print(F(" | Alt="));   Serial.print(radiopacket.tlmBaroAlt,  1);
-  Serial.print(F(" Pres="));    Serial.print(radiopacket.tlmBaroPres, 1);
-  Serial.print(F(" Temp="));    Serial.print(radiopacket.tlmBaroTem,  1);
-  Serial.print(F(" | RSSI="));  Serial.print(stats[0].lastRssi);
+  Serial.print(F(" Alt="));   Serial.print(radiopacket.tlmBaroAlt,  1);
+  Serial.print(F(" Pres="));  Serial.print(radiopacket.tlmBaroPres, 1);
+  Serial.print(F(" Temp="));  Serial.print(radiopacket.tlmBaroTem,  1);
+  Serial.print(F(" RSSI="));  Serial.print(stats[0].lastRssi);
   Serial.println(F(" dBm"));
 }
 
@@ -149,7 +144,7 @@ void onPacket2() {
   Serial.print(F(" Pyro="));
   Serial.print(radiopacket2.tlmPyro1, 0); Serial.print(F(","));
   Serial.print(radiopacket2.tlmPyro2, 0);
-  Serial.print(F(" | GNSS fix="));
+  Serial.print(F(" GNSS fix="));
   Serial.print(radiopacket2.tlmGNSSfix,    0);
   Serial.print(F(" sats="));
   Serial.print(radiopacket2.tlmGNSSsats,   0);
@@ -157,66 +152,50 @@ void onPacket2() {
   Serial.print(radiopacket2.tlmGNSSposUnc, 2);
   Serial.print(F(" velUnc="));
   Serial.print(radiopacket2.tlmGNSSvelUnc, 2);
-  Serial.print(F(" | Serv="));
+  Serial.print(F(" Serv="));
   Serial.print(radiopacket2.tlmServXPos, 1); Serial.print(F(","));
   Serial.print(radiopacket2.tlmServXNeg, 1); Serial.print(F(","));
   Serial.print(radiopacket2.tlmServYPos, 1); Serial.print(F(","));
   Serial.print(radiopacket2.tlmServYNeg, 1);
-  Serial.print(F(" | Sig="));   Serial.print(radiopacket2.tlmSig,    0);
-  Serial.print(F(" | RSSI="));  Serial.print(stats[1].lastRssi);
+  Serial.print(F(" Sig="));   Serial.print(radiopacket2.tlmSig,  0);
+  Serial.print(F(" Vbat="));  Serial.print(radiopacket2.tlmVbat, 2);
+  Serial.print(F("V RSSI=")); Serial.print(stats[1].lastRssi);
   Serial.println(F(" dBm"));
 }
 
 void onPacket3() {
   Serial.print(F("[PKT3]"));
   Serial.print(F(" Lidar="));    Serial.print(radiopacket3.tlmLidarAlt);
-  Serial.print(F(" mm | State="));Serial.print(radiopacket3.tlmState);
-  Serial.print(F(" | RSSI="));   Serial.print(stats[2].lastRssi);
+  Serial.print(F(" mm State=")); Serial.print(radiopacket3.tlmState);
+  Serial.print(F(" RSSI="));     Serial.print(stats[2].lastRssi);
   Serial.println(F(" dBm"));
 }
 
 // ================================================================
-//  checkTimeouts() — warns if a packet type goes silent
+//  UPLINK — fill and send command packet
 // ================================================================
-void checkTimeouts() {
-  static uint32_t lastCheck = 0;
-  if (millis() - lastCheck < 500) return;
-  lastCheck = millis();
 
-  const char* names[] = { "PKT1", "PKT2", "PKT3" };
+// These are the values the ground station wants to send up.
+// Set them from your UI, serial input, buttons, etc.
+uint8_t gs_arm      = 0;
+uint8_t gs_abort    = 0;
+float   gs_setpoint = 0.0f;
 
-  for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    if (!stats[i].everReceived) continue;
-    if (millis() - stats[i].lastMs >= PACKET_TIMEOUT_MS) {
-      Serial.print(F("WARN: "));
-      Serial.print(names[i]);
-      Serial.print(F(" silent for "));
-      Serial.print((millis() - stats[i].lastMs) / 1000);
-      Serial.println(F(" s"));
-    }
-  }
+void cmdUpdate() {
+  static uint32_t lastMs = 0;
+  if (millis() - lastMs < CMD_INTERVAL_MS) return;
+  lastMs = millis();
+
+  cmdPacket.cmdArm      = gs_arm;
+  cmdPacket.cmdAbort    = gs_abort;
+  cmdPacket.cmdSetpoint = gs_setpoint;
+
+  rf69.send((uint8_t*)&cmdPacket, sizeof(cmdPacket));
+  rf69.waitPacketSent();   // ~1 ms for 6 bytes
 }
 
 // ================================================================
-//  printStats() — call periodically for a reception summary
-// ================================================================
-void printStats() {
-  const char* names[] = { "PKT1", "PKT2", "PKT3" };
-  Serial.println(F("\n--- RX Stats ---"));
-  for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    Serial.print(F("  "));
-    Serial.print(names[i]);
-    Serial.print(F("  rx="));    Serial.print(stats[i].count);
-    Serial.print(F("  rssi="));  Serial.print(stats[i].lastRssi);
-    Serial.print(F(" dBm  age="));
-    Serial.print(stats[i].everReceived ? millis() - stats[i].lastMs : 0);
-    Serial.println(F(" ms"));
-  }
-  Serial.println();
-}
-
-// ================================================================
-//  rxUpdate() — call every loop iteration, returns immediately
+//  rxUpdate() — poll for incoming downlink, never blocks
 // ================================================================
 void rxUpdate() {
   if (!rf69.available()) return;
@@ -230,26 +209,61 @@ void rxUpdate() {
 }
 
 // ================================================================
+//  checkTimeouts() — warns if a downlink type goes silent
+// ================================================================
+void checkTimeouts() {
+  static uint32_t lastCheck = 0;
+  if (millis() - lastCheck < 500) return;
+  lastCheck = millis();
+
+  const char* names[] = { "PKT1", "PKT2", "PKT3" };
+  for (uint8_t i = 0; i < PKT_COUNT; i++) {
+    if (!stats[i].everReceived) continue;
+    if (millis() - stats[i].lastMs >= PACKET_TIMEOUT_MS) {
+      Serial.print(F("WARN: "));
+      Serial.print(names[i]);
+      Serial.print(F(" silent for "));
+      Serial.print((millis() - stats[i].lastMs) / 1000);
+      Serial.println(F(" s"));
+    }
+  }
+}
+
+// ================================================================
+//  printStats() — called every 10 s
+// ================================================================
+void printStats() {
+  const char* names[] = { "PKT1", "PKT2", "PKT3" };
+  Serial.println(F("\n--- RX Stats ---"));
+  for (uint8_t i = 0; i < PKT_COUNT; i++) {
+    Serial.print(F("  ")); Serial.print(names[i]);
+    Serial.print(F("  rx="));   Serial.print(stats[i].count);
+    Serial.print(F("  rssi=")); Serial.print(stats[i].lastRssi);
+    Serial.print(F(" dBm  age="));
+    Serial.print(stats[i].everReceived ? millis() - stats[i].lastMs : 0);
+    Serial.println(F(" ms"));
+  }
+  Serial.println();
+}
+
+// ================================================================
 //  SETUP
 // ================================================================
 void setup() {
   Serial.begin(115200);
   while (!Serial && millis() < 3000);
-  Serial.println(F("\n=== RFM69 BURST RECEIVER ==="));
+  Serial.println(F("\n=== RFM69 RECEIVER ==="));
 
-  // ---- Verify all packet sizes are unique ----
-  // If two structs share a size, rxDispatch() can't tell them apart.
+  // Verify all downlink sizes are unique
   bool ok = true;
   for (uint8_t i = 0; i < PKT_COUNT; i++) {
     for (uint8_t j = i + 1; j < PKT_COUNT; j++) {
       if (EXPECTED_SIZES[i] == EXPECTED_SIZES[j]) {
         Serial.print(F("FATAL: packet["));
-        Serial.print(i);
-        Serial.print(F("] and packet["));
-        Serial.print(j);
-        Serial.print(F("] both = "));
+        Serial.print(i); Serial.print(F("] and packet["));
+        Serial.print(j); Serial.print(F("] both = "));
         Serial.print(EXPECTED_SIZES[i]);
-        Serial.println(F(" bytes — sizes must be unique!"));
+        Serial.println(F(" bytes — must be unique"));
         ok = false;
       }
     }
@@ -257,26 +271,24 @@ void setup() {
   if (!ok) while (1);
 
   if (!rf69.init()) {
-    Serial.println(F("FATAL: RFM69 init failed"));
-    while (1);
+    Serial.println(F("FATAL: RFM69 init failed")); while (1);
   }
   if (!rf69.setFrequency(RF69_FREQ)) {
-    Serial.println(F("FATAL: setFrequency failed"));
-    while (1);
+    Serial.println(F("FATAL: setFrequency failed")); while (1);
   }
 
   rf69.setTxPower(14, true);
   rf69.setEncryptionKey(enc_key);
 
-  Serial.println(F("Listening for:"));
+  Serial.println(F("Downlink expects:"));
   for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    Serial.print(F("  packet["));
-    Serial.print(i);
-    Serial.print(F("] = "));
-    Serial.print(EXPECTED_SIZES[i]);
+    Serial.print(F("  packet[")); Serial.print(i);
+    Serial.print(F("] = ")); Serial.print(EXPECTED_SIZES[i]);
     Serial.println(F(" bytes"));
   }
-  Serial.println();
+  Serial.print(F("Uplink sending: "));
+  Serial.print(sizeof(cmdPacket));
+  Serial.println(F(" byte CmdPacket every 200 ms\n"));
 }
 
 // ================================================================
@@ -284,6 +296,7 @@ void setup() {
 // ================================================================
 void loop() {
   rxUpdate();
+  cmdUpdate();
   checkTimeouts();
 
   static uint32_t lastStats = 0;
