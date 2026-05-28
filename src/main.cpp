@@ -82,6 +82,10 @@ struct {
   // bat voltage
   float tlmbatVolt;
 
+  // additional gnss data
+  float tlmgnssVelD;
+  float tlmgnssAlt;
+
 } radiopacket3; // servos + tlm general + other misc
 
 struct {
@@ -98,7 +102,6 @@ struct {
   int8_t cmdVehTest;
 
   // servo
-  int8_t cmdServoStatus;
   int8_t cmdServoPos;
 
   // vehicle controls
@@ -124,7 +127,7 @@ static const uint8_t PKT_COUNT =
   //  PER-PACKET STATS
   struct PacketStats {
   uint32_t count;
-  uint32_t lastMs;
+  float lastMs;
   int16_t  lastRssi;
   bool     everReceived;
 };
@@ -277,7 +280,19 @@ void onPacket3() {
   Serial.print(", ");
   
   // bat volt
-  Serial.println(radiopacket3.tlmbatVolt);
+  Serial.print(radiopacket3.tlmbatVolt);
+  Serial.print(", ");
+
+  // gnss additional info
+  Serial.print(radiopacket3.tlmgnssVelD);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmgnssAlt);
+  Serial.print(", ");
+
+  // watchdog timer and telemetry rate
+  Serial.print((millis() - stats[0].lastMs)/100);
+  Serial.print(", ");
+  Serial.println(1/((millis() - stats[0].lastMs)/100));
 }
 
 //  checkTimeouts() — warns if a packet type goes silent
@@ -291,11 +306,11 @@ void checkTimeouts() {
   for (uint8_t i = 0; i < PKT_COUNT; i++) {
     if (!stats[i].everReceived) continue;
     if (millis() - stats[i].lastMs >= 1000) {
-      Serial.print(F("WARN: "));
-      Serial.print(names[i]);
-      Serial.print(F(" silent for "));
-      Serial.print((millis() - stats[i].lastMs) / 1000);
-      Serial.println(F(" s"));
+      // Serial.print(F("WARN: "));
+      // Serial.print(names[i]);
+      // Serial.print(F(" silent for "));
+      Serial.println(((millis() - stats[i].lastMs) / 1000), 2);
+      // Serial.println(F(" s"));
     }
   }
 }
@@ -382,8 +397,6 @@ Last two bits designate the function
 0x6C - Motor test
 
 0x7 - Servo
-0x78 - Lock Servos
-0x73 - Unlock Servos
 0x76 - -1 degrees
 0x75 - -2 degrees
 0x7A - -3 degrees
@@ -406,7 +419,6 @@ void readGCS(){
   commandPacket.cmdMotorState = -1;
   commandPacket.cmdCalibration = -1;
   commandPacket.cmdVehTest = -1;
-  commandPacket.cmdServoStatus = -1;
   commandPacket.cmdVehControls = -1;
 
 
@@ -479,16 +491,6 @@ void readGCS(){
         break;
 
       /*--------------------------------------------------------------------------------------- SERVO --------------------------------------------------------------------------------------------------*/
-
-      case 0x78: // Lock Servos
-
-        commandPacket.cmdServoStatus = 0;
-        break;
-
-      case 0x73: // Unlock Servos
-
-        commandPacket.cmdServoStatus = 1;
-        break;
 
       case 0x76: // -1 degrees
 
