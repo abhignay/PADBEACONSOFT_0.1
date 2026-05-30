@@ -55,8 +55,8 @@ struct {
   int16_t tlmLidarAlt;
 
   // pyro shit
-  float tlmPyro1;
-  float tlmPyro2;
+  uint8_t tlmPyro1;
+  uint8_t tlmPyro2;
 
   // timings
   float tlmVOT;
@@ -389,7 +389,7 @@ Last two bits designate the function
 0x5 - Calibration
 0x58 - Acceleration Calibration
 0x53 - Gyro Calibration
-0x5F - Baro Calibration
+0x5F - Ori Calibration
 0x51 - LiDar calibration
 
 0x6 - Vehicle Test
@@ -468,7 +468,7 @@ void readGCS(){
         commandPacket.cmdCalibration = 1;
         break;
       
-      case 0x5F: // Baro Calib
+      case 0x5F: // Ori Calib
 
         commandPacket.cmdCalibration = 2;
         break;
