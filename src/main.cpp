@@ -66,10 +66,10 @@ struct {
 
 struct {
   // servo values
-  uint8_t tlmServXPos;
-  uint8_t tlmServXNeg;
-  uint8_t tlmServYPos;
-  uint8_t tlmServYNeg;
+  int16_t tlmServXPos;
+  int16_t tlmServXNeg;
+  int16_t tlmServYPos;
+  int16_t tlmServYNeg;
   int16_t tlmServStatus;
 
   // esc
