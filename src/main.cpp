@@ -260,9 +260,9 @@ void onPacket3() {
   // servo
   Serial.print(radiopacket3.tlmServXPos);
   Serial.print(", ");
-  Serial.print(radiopacket3.tlmServXNeg);
-  Serial.print(", ");
   Serial.print(radiopacket3.tlmServYPos);
+  Serial.print(", ");
+  Serial.print(radiopacket3.tlmServXNeg);
   Serial.print(", ");
   Serial.print(radiopacket3.tlmServYNeg);
   Serial.print(", ");
