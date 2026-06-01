@@ -102,7 +102,7 @@ struct {
   int8_t cmdVehTest;
 
   // servo
-  int8_t cmdServoPos;
+  // int8_t cmdServoPos;
 
   // vehicle controls
   int8_t cmdVehControls;
@@ -492,35 +492,35 @@ void readGCS(){
 
       /*--------------------------------------------------------------------------------------- SERVO --------------------------------------------------------------------------------------------------*/
 
-      case 0x76: // -1 degrees
+      // case 0x76: // -1 degrees
 
-        commandPacket.cmdServoPos = 0;
-        break;
+      //   commandPacket.cmdServoPos = 0;
+      //   break;
 
-      case 0x75: // -2 degrees
+      // case 0x75: // -2 degrees
 
-        commandPacket.cmdServoPos = 1;
-        break;
+      //   commandPacket.cmdServoPos = 1;
+      //   break;
 
-      case 0x7A: // -3 degrees
+      // case 0x7A: // -3 degrees
 
-        commandPacket.cmdServoPos = 2;
-        break;
+      //   commandPacket.cmdServoPos = 2;
+      //   break;
       
-      case 0x7B: // +1 degrees
+      // case 0x7B: // +1 degrees
 
-        commandPacket.cmdServoPos = 3;
-        break;
+      //   commandPacket.cmdServoPos = 3;
+      //   break;
 
-      case 0x7D: // +2 degrees
+      // case 0x7D: // +2 degrees
 
-        commandPacket.cmdServoPos = 4;
-        break;
+      //   commandPacket.cmdServoPos = 4;
+      //   break;
 
-      case 0x7F: // +3 degrees
+      // case 0x7F: // +3 degrees
 
-        commandPacket.cmdServoPos = 5;
-        break;
+      //   commandPacket.cmdServoPos = 5;
+      //   break;
 
       /*----------------------------------------------------------------------------------- VEHICLE CONTROLS --------------------------------------------------------------------------------------------------*/
       
