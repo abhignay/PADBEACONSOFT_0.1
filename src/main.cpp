@@ -542,7 +542,7 @@ void readGCS(){
 void cmdUpdate(){
 
   // send packets
-  if (millis() - transmitMs >= 200){
+  if (millis() - transmitMs >= 217){
     transmitMs = millis();
 
     readGCS();
