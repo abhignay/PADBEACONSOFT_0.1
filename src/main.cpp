@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <RH_RF69.h>
 #include <SPI.h>
+#include <Wire.h>
 
 /*                                                               DEFINES AND VARIABLES
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -142,6 +143,11 @@ unsigned long timerMS;
 /*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 void setup() {
+
+  // Wire begin
+  Wire.begin();
+  Wire.setSDA(0);
+  Wire.setSCL(1);
 
   // serial begin
   Serial.begin(9600);
@@ -542,7 +548,7 @@ void readGCS(){
 void cmdUpdate(){
 
   // send packets
-  if (millis() - transmitMs >= 217){
+  if (millis() - transmitMs >= 96){
     transmitMs = millis();
 
     readGCS();
@@ -554,10 +560,14 @@ void cmdUpdate(){
 
 
 void loop() {
-  rxUpdate();
-  checkTimeouts();
+  // rxUpdate();
+  // checkTimeouts();
 
   if (Serial.available()){
     cmdUpdate(); // only send commands when a button is pressed
+  }
+  else{
+    rxUpdate();
+    checkTimeouts();
   }
 }
