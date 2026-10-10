@@ -1,7 +1,8 @@
 #include <Arduino.h>
-#include <RH_RF69.h>
 #include <SPI.h>
 #include <Wire.h>
+#include <RH_RF69.h>
+#include "I2CTransfer.h"
 
 /*                                                               DEFINES AND VARIABLES
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -17,10 +18,14 @@ int LED2 = 7;
 
 RH_RF69 rf69(RFM69_CS, RFM69_INT);
 
+// TFAC
+I2CTransfer TFAC;
+volatile bool newData = false;
+
 
 // telemetry vars
 #pragma pack(push, 1) // identical byte layout and size
-struct {
+struct __attribute__((packed)) {
   // raw imu data
   float tlmAccX;
   float tlmAccY;
@@ -40,7 +45,7 @@ struct {
 
 } radiopacket; // inertial data 4*13 = 52 bytes
 
-struct {
+struct __attribute__((packed)) {
   // gnss stuff
   float tlmGNSSfix;
   float tlmGNSSsats;
@@ -65,7 +70,7 @@ struct {
 
 } radiopacket2; // gnss + baro + lidar 4*12 = 48 bytes
 
-struct {
+struct __attribute__((packed)) {
   // servo values
   int16_t tlmServXPos;
   int16_t tlmServXNeg;
@@ -89,68 +94,120 @@ struct {
 
 } radiopacket3; // servos + tlm general + other misc
 
-struct {
+struct __attribute__((packed)) {
   // camera
-  int8_t cmdCamState;
+  int8_t cmdCamState = -1;
 
   // motors
-  int8_t cmdMotorState;
+  int8_t cmdMotorState = -1;
 
   //calibrations
-  int8_t cmdCalibration;
+  int8_t cmdCalibration = -1;
   
   // test
-  int8_t cmdVehTest;
+  int8_t cmdVehTest = -1;
 
   // servo
   // int8_t cmdServoPos;
 
   // vehicle controls
-  int8_t cmdVehControls;
+  int8_t cmdVehControls = -1;
+
+  // transmission stuff
+  uint8_t cmdID;
 
 } commandPacket;
 
 #pragma pack(pop)
 
-//  PACKET REGISTRY
-//  Mirrors the transmitter's BURST_ENTRIES array.
-//  Used at startup to verify all sizes are unique (catches bugs).
-static const uint8_t EXPECTED_SIZES[] = {
-  sizeof(radiopacket),
-  sizeof(radiopacket2),
-  sizeof(radiopacket3),
+// tlm timing
+uint32_t transmitMs; // packet 1
+
+// packets are sent in a "burst" structured as a queue
+struct BurstEntry {
+  const uint8_t* ptr; // the packet struct
+  uint8_t len; // length of packet
 };
 
+// macro for packet and size
+#define PKT(s)  { (const uint8_t*)&(s), sizeof(s) }
 
-static const uint8_t PKT_COUNT =
-  sizeof(EXPECTED_SIZES) / sizeof(EXPECTED_SIZES[0]);
-
-  //  PER-PACKET STATS
-  struct PacketStats {
-  uint32_t count;
-  float lastMs;
-  int16_t  lastRssi;
-  bool     everReceived;
+static const BurstEntry BURST_ENTRIES[] = {
+  // all the packets we need
+  PKT(radiopacket),
+  PKT(radiopacket2),
+  PKT(radiopacket3),
 };
 
-static PacketStats stats[8];  // size >= PKT_COUNT
+static const uint8_t BURST_COUNT = 
+  (uint8_t)(sizeof(BURST_ENTRIES) / sizeof(BURST_ENTRIES[0]));
+
+//  BURST STATE MACHINE
+
+enum BurstState : uint8_t {
+  BURST_IDLE,        // waiting for the next interval
+  BURST_RECEIVE,     // recieving packets ONLY
+  BURST_SEND,        // call rf69.send() for current packet
+  BURST_WAIT_TX,     // poll radio.mode() - no blocking
+  BURST_GAP          // tiny non-blocking pause between packets
+};
+
+static BurstState burstState    = BURST_IDLE;
+static uint8_t    burstIdx      = 0;          // which packet in the burst
+static uint32_t   lastBurstMs   = 0;          // when the last burst started
+static uint32_t   gapDeadline   = 0;          // millis() target for gap end
+static uint32_t   rxStartMs     = 0;          // when we entered BURST_RECEIVE
+static const uint32_t RX_TIMEOUT_MS = 50;     // give up on a partial packet
 
 
-// timing vars
-uint32_t transmitMs;
-unsigned long timerMS;
+static bool radioIsReceiving() {
+  return rf69.spiRead(RH_RF69_REG_27_IRQFLAGS1) & RH_RF69_IRQFLAGS1_SYNADDRESSMATCH;
+}
 
-/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/*------------------------------------------------------------------FUNCTIONS----------------------------------------------------------------------------------------------*/
+
+void recvfltData(){ // recieve data from TFAC over I2C
+
+  // use this variable to keep track of how many
+  // bytes we've processed from the receive buffer
+  uint16_t recSize = 0;
+
+  recSize = TFAC.rxObj(radiopacket, recSize);
+
+  recSize = TFAC.rxObj(radiopacket2, recSize);
+
+  recSize = TFAC.rxObj(radiopacket3, recSize);
+
+}
+
+// supplied as a reference - persistent allocation required
+const functionPtr callbackArr[] = { recvfltData };
+
+// data transmission
+void onRequest() {
+  Wire.write((uint8_t*)&commandPacket, sizeof(commandPacket));
+}
+///////////////////////////////////////////////////////////////////
 
 void setup() {
 
-  // Wire begin
-  Wire.begin();
-  Wire.setSDA(0);
-  Wire.setSCL(1);
-
   // serial begin
   Serial.begin(9600);
+
+  // Wire begin
+  Wire.setSDA(0);
+  Wire.setSCL(1);
+  Wire.begin(0x09);
+  
+ // Creating flight computer object
+  configST myConfig;
+  myConfig.debug        = true;
+  myConfig.callbacks    = callbackArr;
+  myConfig.callbacksLen = sizeof(callbackArr) / sizeof(functionPtr);
+  
+  // starting i2c comms with TFAC
+  TFAC.begin(Wire, myConfig);
+  Wire.onRequest(onRequest);
 
   //spi INIT
   SPI.setSCK(2);
@@ -184,390 +241,125 @@ void setup() {
   
 }
 
-/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
-// packet reception
-
-//  HANDLERS
-
-void onPacket1() {
-
-  // raw imu data
-  Serial.print(radiopacket.tlmAccX);  
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmAccY);  
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmAccZ);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmGyroX);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmGyroY);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmGyroZ);
-  Serial.print(", ");
-
-  // imu integrated data
-  Serial.print(radiopacket.tlmVelX);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmVelY);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmVelZ);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmOriX);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmOriY);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmOriZ);
-  Serial.print(", ");
-  Serial.print(radiopacket.tlmposXi);
-  Serial.print(", ");
+void PerformGroundCommand(const uint8_t* buf, uint8_t len) {
+  memcpy(&commandPacket, buf, len); // copy data to struct
 
 }
 
-void onPacket2() {
+void sendPackets() {
+  switch (burstState) {
 
-  // gnss stuff
-  Serial.print(radiopacket2.tlmGNSSfix);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmGNSSsats);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmGNSSposUnc);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmGNSSvelUnc);
-  Serial.print(", ");
+    // ----------------------------------------------------------
+     case BURST_IDLE: {
+      // a complete packet is waiting, or one is mid-air: go receive it
+      if (rf69.available() || radioIsReceiving()) {
+        rxStartMs  = millis();
+        burstState = BURST_RECEIVE;
+        break;
+      }
 
-  // baro
-  Serial.print(radiopacket2.tlmBaroAlt);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmBaroPres);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmBaroTem);
-  Serial.print(", ");
+      if (millis() - lastBurstMs >= 190) {
+        lastBurstMs = millis();
+        burstIdx    = 0;
+        burstState  = BURST_SEND;
+      }
+      break;
+    }
 
-  // lidar
-  Serial.print(radiopacket2.tlmLidarAlt);
-  Serial.print(", ");
+    case BURST_RECEIVE: {
+      // listen for ground command
+      if (rf69.available()) {
+        uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
+        uint8_t len = sizeof(buf);
+        if (rf69.recv(buf, &len) && len > 0) {
+          PerformGroundCommand(buf, len);
+          Serial.println("packet recvd");
+        }
+      }
+      else if (millis() - rxStartMs > RX_TIMEOUT_MS) {
+        burstState = BURST_IDLE;               // partial/garbled packet, bail out
+      }
+      break;
+    }
 
-  // pyro
-  Serial.print(radiopacket2.tlmPyro1);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmPyro2);
-  Serial.print(", ");
+    // ----------------------------------------------------------
+    // case BURST_SEND: {
+    //   if (burstIdx >= BURST_COUNT) { // all packets sent
+    //     burstState = BURST_IDLE;
+    //     break;
+    //   }
 
-  // timing
-  Serial.print(radiopacket2.tlmVOT);
-  Serial.print(", ");
-  Serial.print(radiopacket2.tlmMET);
-  Serial.print(", ");
- 
-}
+    //   const BurstEntry& e = BURST_ENTRIES[burstIdx];
 
-void onPacket3() {
+    //   // Validate size — rf69.send() silently returns false if > 60
+    //   if (e.len > RH_RF69_MAX_MESSAGE_LEN) {
+    //     Serial.print(F("ERROR: packet "));
+    //     Serial.print(burstIdx);
+    //     Serial.print(F(" is "));
+    //     Serial.print(e.len);
+    //     Serial.println(F(" bytes — exceeds 60-byte limit, skipped"));
+    //     burstIdx++;
+    //     break;  // skip this packet, try the next one next loop
+    //   }
 
-  // servo
-  Serial.print(radiopacket3.tlmServXPos);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmServYPos);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmServXNeg);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmServYNeg);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmServStatus);
-  Serial.print(", ");
+    //   if (rf69.send(e.ptr, e.len)) {
+    //     burstState = BURST_WAIT_TX;
 
-  // esc
-  Serial.print(radiopacket3.tlmESC_Thrttle);
-  Serial.print(", ");
+    //   } else {
+    //     // send() failed (radio busy or error) — retry next loop
+    //     Serial.print(F("WARN: send() busy for packet "));
+    //     Serial.println(burstIdx);
+    //   }
+    //   break;
+    // }
 
-  // tlm general
-  Serial.print(stats[2].lastRssi);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmState);
-  Serial.print(", ");
-  
-  // bat volt
-  Serial.print(radiopacket3.tlmbatVolt);
-  Serial.print(", ");
+    case BURST_SEND: {
+      if (burstIdx >= BURST_COUNT) { burstState = BURST_IDLE; break; }
+      const BurstEntry& e = BURST_ENTRIES[burstIdx];
+      if (e.len > RH_RF69_MAX_MESSAGE_LEN) { burstIdx++; break; }
 
-  // gnss additional info
-  Serial.print(radiopacket3.tlmgnssVelD);
-  Serial.print(", ");
-  Serial.print(radiopacket3.tlmgnssAlt);
-  Serial.print(", ");
+      // guard: only attempt send if we're confident the radio is truly idle
+      if (rf69.mode() == RHGenericDriver::RHModeTx) {
+        // stuck — bail this burst rather than risk a blocking call
+        burstState = BURST_IDLE;
+        break;
+      }
 
-  // watchdog timer and telemetry rate
-  Serial.print((millis() - stats[0].lastMs)/100);
-  Serial.print(", ");
-  Serial.println(1/((millis() - stats[0].lastMs)/100));
-}
+      if (rf69.send(e.ptr, e.len)) {
+        burstState = BURST_WAIT_TX;
+      }
+      break;
+    }
 
-//  checkTimeouts() — warns if a packet type goes silent
-void checkTimeouts() {
-  static uint32_t lastCheck = 0;
-  if (millis() - lastCheck < 500) return;
-  lastCheck = millis();
+    // ----------------------------------------------------------
+    case BURST_WAIT_TX: {
+      // Poll radio mode — returns immediately if still transmitting
+      if (rf69.mode() != RHGenericDriver::RHModeTx) {
+        // TX complete — start inter-packet gap
+        gapDeadline = millis() + 7;
+        burstIdx++;
+        burstState  = BURST_GAP;
+      }
+      break;
+    }
 
-  const char* names[] = { "PKT1", "PKT2", "PKT3" };
-
-  for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    if (!stats[i].everReceived) continue;
-    if (millis() - stats[i].lastMs >= 1000) {
-      // Serial.print(F("WARN: "));
-      // Serial.print(names[i]);
-      // Serial.print(F(" silent for "));
-      Serial.println(((millis() - stats[i].lastMs) / 1000), 2);
-      // Serial.println(F(" s"));
+    // ----------------------------------------------------------
+    case BURST_GAP: {
+      // Non-blocking pause before sending the next packet
+      if (millis() >= gapDeadline) {
+        burstState = BURST_SEND;
+      }
+      break;
     }
   }
 }
-
-//  printStats() — call periodically for a reception summary
-void printStats() {
-  const char* names[] = { "PKT1", "PKT2", "PKT3" };
-  Serial.println(F("\n--- RX Stats ---"));
-  for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    Serial.print(F("  "));
-    Serial.print(names[i]);
-    Serial.print(F("  rx="));    Serial.print(stats[i].count);
-    Serial.print(F("  rssi="));  Serial.print(stats[i].lastRssi);
-    Serial.print(F(" dBm  age="));
-    Serial.print(stats[i].everReceived ? millis() - stats[i].lastMs : 0);
-    Serial.println(F(" ms"));
-  }
-  Serial.println();
-}
-
-void rxDispatch(const uint8_t* buf, uint8_t len, int16_t rssi) {
-
-  int8_t idx = -1;
-  for (uint8_t i = 0; i < PKT_COUNT; i++) {
-    if (len == EXPECTED_SIZES[i]) { idx = i; break; }
-  }
-
-  if (idx < 0) {
-    Serial.print(F("WARN: unknown packet size="));
-    Serial.println(len);
-    return;
-  }
-
-  stats[idx].count++;
-  stats[idx].lastMs       = millis();
-  stats[idx].lastRssi     = rssi;
-  stats[idx].everReceived = true;
-
-  switch (idx) {
-    case 0: memcpy(&radiopacket,  buf, len); onPacket1(); break;
-    case 1: memcpy(&radiopacket2, buf, len); onPacket2(); break;
-    case 2: memcpy(&radiopacket3, buf, len); onPacket3(); break;
-    // case 3: memcpy(&radiopacket4, buf, len); onPacket4(); break;
-  }
-}
-
-//  rxUpdate() — call every loop iteration, returns immediately
-void rxUpdate() {
-  if (!rf69.available()) return;
-
-  uint8_t buf[RH_RF69_MAX_MESSAGE_LEN];
-  uint8_t len = sizeof(buf);
-
-  if (!rf69.recv(buf, &len) || len == 0) return;
-
-  rxDispatch(buf, len, rf69.lastRssi());
-}
-
-/*----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
-/* BUTTON HANDLING
-
-First two bits designate the type of system
-Last two bits designate the function
-
-0x1 - Cameras
-0x1B - Camera ON
-0x12 - Camera OFF
-
-0x3 - Motors
-0x36 - Motor 70%
-0x33 - Motors 20%
-0x3D - Motor OFF 0% throttle
-
-0x5 - Calibration
-0x58 - Acceleration Calibration
-0x53 - Gyro Calibration
-0x5F - Ori Calibration
-0x51 - LiDar calibration
-
-0x6 - Vehicle Test
-0x66 - TVC test
-0x6C - Motor test
-
-0x7 - Servo
-0x76 - -1 degrees
-0x75 - -2 degrees
-0x7A - -3 degrees
-0x7B - +1 degrees
-0x7D - +2 degrees
-0x7F - +3 degrees
-
-0xF - Vehicle Controls
-0xFD - Auto launch
-0xF4 - Land vehicle
-
-*/
-
-// read GCS command
-
-void readGCS(){
-
-  // set all command states to a null value therefore only one state changes when the button is pressed and packet transmitted
-  commandPacket.cmdCamState = -1;
-  commandPacket.cmdMotorState = -1;
-  commandPacket.cmdCalibration = -1;
-  commandPacket.cmdVehTest = -1;
-  commandPacket.cmdVehControls = -1;
-
-
-  // if button pressed update state
-  if (Serial.available()) {
-    char data = Serial.read();
-
-    switch(data)
-    {
-      /*---------------------------------------------------------------------------------- CAMERA --------------------------------------------------------------------------------------------------*/
-      case 0x1B: // camera ON
-
-        commandPacket.cmdCamState = 1;
-        break;
-
-      case 0x12: // camera OFF
-
-        commandPacket.cmdCamState = 0;
-        break;
-
-      /*----------------------------------------------------------------------------------- MOTORS --------------------------------------------------------------------------------------------------*/
-
-      case 0x36: // Motors 70%
-
-        commandPacket.cmdMotorState = 7;
-        break;
-
-      case 0x33: // Motors 20%
-
-        commandPacket.cmdMotorState = 2;
-        break;
-      
-      case 0x3D: // Motors 0%/OFF
-
-        commandPacket.cmdMotorState = 0;
-        break;
-      
-      /*--------------------------------------------------------------------------------- CALIBRATION --------------------------------------------------------------------------------------------------*/
-      
-      case 0x58: // Accel Calib
-
-        commandPacket.cmdCalibration = 0;
-        break;
-      
-      case 0x53: // Gyro Calib
-
-        commandPacket.cmdCalibration = 1;
-        break;
-      
-      case 0x5F: // Ori Calib
-
-        commandPacket.cmdCalibration = 2;
-        break;
-      
-      case 0x51: // LiDaR Calib
-
-        commandPacket.cmdCalibration = 3;
-        break;
-      
-      /*--------------------------------------------------------------------------------- VEHICLE TESTS --------------------------------------------------------------------------------------------------*/
-      
-      case 0x66: // TVC Testing
-
-        commandPacket.cmdVehTest = 0;
-        break;
-
-      case 0x6C: // Motor Test
-
-        commandPacket.cmdVehTest = 1;
-        break;
-
-      /*--------------------------------------------------------------------------------------- SERVO --------------------------------------------------------------------------------------------------*/
-
-      // case 0x76: // -1 degrees
-
-      //   commandPacket.cmdServoPos = 0;
-      //   break;
-
-      // case 0x75: // -2 degrees
-
-      //   commandPacket.cmdServoPos = 1;
-      //   break;
-
-      // case 0x7A: // -3 degrees
-
-      //   commandPacket.cmdServoPos = 2;
-      //   break;
-      
-      // case 0x7B: // +1 degrees
-
-      //   commandPacket.cmdServoPos = 3;
-      //   break;
-
-      // case 0x7D: // +2 degrees
-
-      //   commandPacket.cmdServoPos = 4;
-      //   break;
-
-      // case 0x7F: // +3 degrees
-
-      //   commandPacket.cmdServoPos = 5;
-      //   break;
-
-      /*----------------------------------------------------------------------------------- VEHICLE CONTROLS --------------------------------------------------------------------------------------------------*/
-      
-      case 0xFD: // Auto launch
-
-        commandPacket.cmdVehControls = 0;
-        break;
-
-      case 0xF4: // Land vehicle  
-
-        commandPacket.cmdVehControls = 1;
-        break;
-
-    }
-  } 
-}
-
-// packet transmission
-void cmdUpdate(){
-
-  // send packets
-  if (millis() - transmitMs >= 96){
-    transmitMs = millis();
-
-    readGCS();
-
-    rf69.send((uint8_t *)&commandPacket, sizeof(commandPacket));
-    rf69.waitPacketSent();
-  }
-}
-
 
 void loop() {
-  // rxUpdate();
-  // checkTimeouts();
+  if (newData) {
+    newData = false;
+  }
 
-  if (Serial.available()){
-    cmdUpdate(); // only send commands when a button is pressed
-  }
-  else{
-    rxUpdate();
-    checkTimeouts();
-  }
+  sendPackets();
+
+
 }
