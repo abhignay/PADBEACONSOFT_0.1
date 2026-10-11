@@ -3,6 +3,7 @@
 #include <Wire.h>
 #include <RH_RF69.h>
 #include "I2CTransfer.h"
+#include <Adafruit_NeoPixel.h>
 
 /*                                                               DEFINES AND VARIABLES
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -10,6 +11,8 @@
 // LEDs
 int LED1 = 6;
 int LED2 = 7;
+
+Adafruit_NeoPixel neoPix = Adafruit_NeoPixel(1, 16);
 
 //rf69 init
 #define RF69_FREQ 434.0
@@ -218,6 +221,9 @@ void setup() {
   // LED setup
   pinMode(LED1, OUTPUT);
   pinMode(LED2, OUTPUT);
+  neoPix.begin();
+  neoPix.show();
+  neoPix.setBrightness(255);
 
   // rfm69 init
   if (!rf69.init()) {
@@ -251,6 +257,8 @@ void sendPackets() {
 
     // ----------------------------------------------------------
      case BURST_IDLE: {
+      neoPix.setPixelColor( 0, 0, 255, 255); // green
+      neoPix.show();
       // a complete packet is waiting, or one is mid-air: go receive it
       if (rf69.available() || radioIsReceiving()) {
         rxStartMs  = millis();
@@ -274,6 +282,7 @@ void sendPackets() {
         if (rf69.recv(buf, &len) && len > 0) {
           PerformGroundCommand(buf, len);
           Serial.println("packet recvd");
+          digitalWrite(LED1, HIGH);
         }
       }
       else if (millis() - rxStartMs > RX_TIMEOUT_MS) {
@@ -314,6 +323,8 @@ void sendPackets() {
     // }
 
     case BURST_SEND: {
+      neoPix.setPixelColor( 0, 255, 0, 0); // green
+      neoPix.show();
       if (burstIdx >= BURST_COUNT) { burstState = BURST_IDLE; break; }
       const BurstEntry& e = BURST_ENTRIES[burstIdx];
       if (e.len > RH_RF69_MAX_MESSAGE_LEN) { burstIdx++; break; }
@@ -333,6 +344,8 @@ void sendPackets() {
 
     // ----------------------------------------------------------
     case BURST_WAIT_TX: {
+      neoPix.setPixelColor( 0, 255, 0, 0); // green
+      neoPix.show();
       // Poll radio mode — returns immediately if still transmitting
       if (rf69.mode() != RHGenericDriver::RHModeTx) {
         // TX complete — start inter-packet gap
@@ -349,6 +362,9 @@ void sendPackets() {
       if (millis() >= gapDeadline) {
         burstState = BURST_SEND;
       }
+      digitalWrite(LED1, LOW);
+      neoPix.setPixelColor( 0, 255, 0, 0); // green
+      neoPix.show();
       break;
     }
   }
