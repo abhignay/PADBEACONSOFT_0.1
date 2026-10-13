@@ -200,7 +200,7 @@ void setup() {
   // Wire begin
   Wire.setSDA(0);
   Wire.setSCL(1);
-  Wire.begin(0x09);
+  Wire.begin(0x60);
   
  // Creating flight computer object
   configST myConfig;
